@@ -1359,16 +1359,42 @@ async function importarUna(nombreArchivo, texto, orden){
   return row[0];
 }
 async function leerArchivosBiblia(files){
-  var lista=[];
+  var lista=[], vistos={};
+  (S.biblias||[]).forEach(function(b){ vistos[b.abrev]=1; });
+  // agrega un archivo si su versión no está repetida (en la iglesia o en este mismo lote)
+  function sumar(nombre, leer){
+    var ab=nombreDeArchivo(nombre).abrev;
+    if(vistos[ab]){ lista.push({nombre:nombre, repetida:true}); return false; }
+    vistos[ab]=1; lista.push({nombre:nombre, leer:leer}); return true;
+  }
+  var esBib=function(n){ return /\.(xml|xmm|json)$/i.test(n); };
   for(var i=0;i<files.length;i++){
-    var f=files[i];
-    if(/\.zip$/i.test(f.name)){
+    var f=files[i], cab=new Uint8Array(await f.slice(0,8).arrayBuffer());
+    var esZip=cab[0]===0x50&&cab[1]===0x4B, esRar=cab[0]===0x52&&cab[1]===0x61&&cab[2]===0x72&&cab[3]===0x21;
+    if(esZip){
       if(!window.JSZip) await loadScript('https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js');
       var z=await JSZip.loadAsync(f);
-      var nombres=Object.keys(z.files).filter(function(n){ return !z.files[n].dir && /\.(xml|xmm|json)$/i.test(n); });
-      for(var k=0;k<nombres.length;k++) lista.push({nombre:nombres[k], leer:(function(n){ return function(){ return z.files[n].async('string'); }; })(nombres[k])});
-    } else if(/\.(xml|xmm|json)$/i.test(f.name)) lista.push({nombre:f.name, leer:(function(ff){ return function(){ return ff.text(); }; })(f)});
-    else if(/\.rar$/i.test(f.name)) toast('Los archivos .rar no se pueden abrir aquí. Descomprímelo o usa un .zip','err');
+      Object.keys(z.files).filter(function(n){ return !z.files[n].dir && esBib(n); }).sort(function(a,b){ return /\.xml$/i.test(b)-/\.xml$/i.test(a); })
+        .forEach(function(n){ sumar(n,function(){ return z.files[n].async('string'); }); });
+    } else if(esRar){
+      var mod=await import(new URL('vendor/unrar.mjs',location.href).href);
+      var wasm=await (await fetch('vendor/unrar.wasm')).arrayBuffer();
+      var ex=await mod.createExtractorFromData({wasmBinary:wasm, data:await f.arrayBuffer()});
+      var hs=Array.from(ex.getFileList().fileHeaders).filter(function(h){ return !h.flags.directory && esBib(h.name); });
+      hs.sort(function(a,b){ return /\.xml$/i.test(b.name)-/\.xml$/i.test(a.name); });
+      var elegidos={}, orden=[];
+      hs.forEach(function(h){ if(sumar(h.name,null)){ elegidos[h.name]=1; } });
+      // se descomprime una vez, en el orden del archivo, y se entrega a medida que se pide
+      var cola={}, gen=null, dec=new TextDecoder();
+      var tomar=function(nombre){
+        if(cola[nombre]!=null){ var t=cola[nombre]; delete cola[nombre]; return Promise.resolve(t); }
+        if(!gen) gen=ex.extract({files:function(h){ return !!elegidos[h.name]; }}).files[Symbol.iterator]();
+        for(;;){ var r=gen.next(); if(r.done) return Promise.reject(new Error('No se pudo leer del .rar')); var nm=r.value.fileHeader.name, tx=dec.decode(r.value.extraction); if(nm===nombre) return Promise.resolve(tx); cola[nm]=tx; }
+      };
+      lista.forEach(function(x){ if(elegidos[x.nombre] && !x.leer) x.leer=(function(n){ return function(){ return tomar(n); }; })(x.nombre); });
+    } else if(esBib(f.name) || /^\s*</.test(new TextDecoder().decode(cab))){
+      sumar(f.name,(function(ff){ return function(){ return ff.text(); }; })(f));
+    }
   }
   return lista;
 }
@@ -1383,19 +1409,20 @@ function modalVersiones(){
   };
   modal('mVer','Versiones de la Biblia '+infoI('Importa solo versiones que la iglesia tenga permiso de usar. Se guardan en privado: solo las ven los usuarios de Proyección.'),
     '<label class="'+BTN+' w-full bg-indigo-600 hover:bg-indigo-500 cursor-pointer flex items-center justify-center gap-2 mb-1"><i data-lucide="upload" class="w-4 h-4"></i>Importar versión<input type="file" id="verF" multiple class="hidden"></label>'+
-    '<div class="text-center text-xs text-slate-500 mb-3">XML de Holyrics, OpenSong o un .zip '+infoI('Puedes elegir varios archivos a la vez. La estrella marca la versión que se abre por defecto.')+'</div>'+
-    '<div id="verProg" class="hidden mb-3 p-3 rounded-xl bg-slate-950 border border-slate-800 text-sm space-y-1"></div>'+
+    '<div class="text-center text-xs text-slate-500 mb-3">.rar, .zip o XML de Holyrics/OpenSong '+infoI('Puedes elegir varios archivos a la vez. La estrella marca la versión que se abre por defecto.')+'</div>'+
+    '<div id="verProg" class="hidden mb-3 p-3 rounded-xl bg-slate-950 border border-slate-800 text-sm space-y-1 max-h-60 overflow-y-auto scroll-thin"></div>'+
     '<div class="space-y-2">'+fila(VER_BASE,false)+S.biblias.map(function(v){ return fila(v,true); }).join('')+'</div>');
   $('verF').onchange=async function(){
     var files=this.files; if(!files||!files.length) return;
     var prog=$('verProg'); prog.classList.remove('hidden'); prog.innerHTML='Leyendo archivos…';
     var lista; try{ lista=await leerArchivosBiblia(files); }catch(e){ prog.innerHTML='<span class="text-red-400">'+esc(e.message)+'</span>'; return; }
-    if(!lista.length){ prog.innerHTML='<span class="text-red-400">Ese archivo no es una Biblia. Elige el .zip o un .xml / .xmm.</span>'; return; }
-    var lineas=lista.map(function(x){ return '<div data-n="'+esc(x.nombre)+'" class="flex gap-2"><span class="w-5">·</span><span class="truncate">'+esc(nombreDeArchivo(x.nombre).nombre)+'</span></div>'; });
+    if(!lista.length){ prog.innerHTML='<span class="text-red-400">Ese archivo no es una Biblia. Elige el .rar, el .zip o un .xml / .xmm.</span>'; return; }
+    var lineas=lista.map(function(x){ return '<div data-n="'+esc(x.nombre)+'" class="flex gap-2'+(x.repetida?' text-slate-500':'')+'"><span class="w-5">'+(x.repetida?'–':'·')+'</span><span class="truncate">'+esc(nombreDeArchivo(x.nombre).nombre)+(x.repetida?' (ya estaba)':'')+'</span></div>'; });
     prog.innerHTML=lineas.join('');
     var filas=prog.children, ok=0;
     for(var i=0;i<lista.length;i++){
-      filas[i].firstChild.textContent='…';
+      if(lista[i].repetida) continue;
+      filas[i].firstChild.textContent='…'; filas[i].scrollIntoView({block:'nearest'});
       try{ var txt=await lista[i].leer(); await importarUna(lista[i].nombre, txt, S.biblias.length+1); filas[i].firstChild.textContent='✓'; filas[i].classList.add('text-green-400'); ok++; }
       catch(e){ filas[i].firstChild.textContent='✕'; filas[i].classList.add('text-red-400'); filas[i].lastChild.textContent+=' — '+e.message; }
     }
