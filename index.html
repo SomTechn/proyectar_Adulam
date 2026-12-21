@@ -77,6 +77,7 @@ var ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI
 var STORE = "proy_v1_session";
 var IGLESIA = '00000000-0000-0000-0000-000000000001';
 var ROLES_OK = ['admin','pastor','lider','servidor'];
+var APP_VER = '2026.12.20.4';   // subir en cada cambio: las pantallas viejas se recargan solas
 var CID = Math.random().toString(36).slice(2,10);
 var SEQ = 0;
 
@@ -185,10 +186,12 @@ function renderStage(root, est, tema, opts){
   g.el.style.background=fondoCss(t);
   // fondo: video o imagen
   var vid=g.vid, usaVideo=t.fondo==='video'&&t.fondoVideo, usaImg=!usaVideo&&t.fondo!=='color'&&t.fondoImg;
+  var hayMedio=!!(est.media&&est.media.lista&&est.media.lista.length&&!(est.cuenta&&est.cuenta.fin));
   if(usaVideo){
     if(vid.getAttribute('src')!==t.fondoVideo){ vid.setAttribute('src',t.fondoVideo); }
     vid.style.display='block';
-    if(opts.estatico){ vid.removeAttribute('autoplay'); try{ vid.pause(); }catch(e){} if(vid.readyState>0 && vid.currentTime<0.4) try{ vid.currentTime=0.5; }catch(e){} }
+    if(hayMedio){ vid.removeAttribute('autoplay'); try{ vid.pause(); }catch(e){} }
+    else if(opts.estatico){ vid.removeAttribute('autoplay'); try{ vid.pause(); }catch(e){} if(vid.readyState>0 && vid.currentTime<0.4) try{ vid.currentTime=0.5; }catch(e){} }
     else { vid.setAttribute('autoplay',''); var pr=vid.play(); if(pr&&pr.catch) pr.catch(function(){}); }
     g.bg.style.backgroundImage='none';
   } else {
@@ -356,15 +359,27 @@ function busConectar(sala, meta){
   return BUS.rt;
 }
 function busSend(ev, payload){
-  var env={from:CID, seq:++SEQ, p:payload};
+  var env={from:CID, seq:++SEQ, p:payload, v:APP_VER};
   if(BUS.bc) try{ BUS.bc.postMessage({event:ev, env:env}); }catch(e){}
   if(BUS.rt) BUS.rt.send(ev, env);
 }
 function busOn(cb){ BUS.h.push(cb); }
+var AVISO_VER=false;
+function versionNueva(v){
+  var vista=hashParams().vista;
+  if(vista==='pantalla'||vista==='escenario'){
+    // se recarga sola una vez por versión (el estado se recupera al volver)
+    var k='proy_recarga_'+v; if(sessionStorage.getItem(k)) return;
+    sessionStorage.setItem(k,'1'); setTimeout(function(){ location.reload(); },1500);
+  } else if(!AVISO_VER && typeof toast==='function' && $('top')){
+    AVISO_VER=true; toast('Hay una versión nueva de Proyección. Recarga la página cuando puedas.');
+  }
+}
 function busRecv(ev, env){
   if(!env || env.from===CID) return;
   if((BUS.last[env.from]||0) >= env.seq) return; // duplicado (llegó por los dos canales) o viejo
   BUS.last[env.from]=env.seq;
+  if(env.v && env.v>APP_VER) versionNueva(env.v);
   BUS.h.forEach(function(cb){ try{ cb(ev, env.p, env.from); }catch(e){ console.error(e); } });
 }
 
@@ -526,6 +541,13 @@ function vistaPantalla(p){
   }
   aplicarMedia(); pintar();
   window.addEventListener('resize',debounce(pintar,120));
+  // avisa al control qué se está viendo realmente (y en qué segundo va el video)
+  setInterval(function(){
+    var m=est.media; if(!m||!MP.cmd) return;
+    var it=m.lista[MP.idx], g=scr._stg, t=0, ok=true;
+    if(it&&it.tipo==='video'&&g){ t=g.mVid.currentTime||0; ok=m.pausa||(!g.mVid.paused&&g.mVid.readyState>1); }
+    busSend('media_pos',{cmd:MP.cmd, idx:MP.idx, paso:MP.paso, t:t, ok:ok});
+  },3000);
   document.addEventListener('click',function(){
     tocada=true;
     if(!document.fullscreenElement && document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(function(){});
@@ -750,6 +772,14 @@ function recibirControl(ev,d){
   else if(ev==='temas'){ recargarTemas(); }
   else if(ev==='biblias'){ cargarBiblias().then(function(){ if($('mVer')) modalVersiones(); rCentro(); }); }
   else if(ev==='listas'){ cargarListas().then(function(){ reconstruirDecks(); rCulto(); }); }
+  else if(ev==='media_pos'){
+    var mm=S.live.media; if(!mm||d.cmd!==mm.cmd) return;
+    S.mPos={idx:d.idx, ok:d.ok, ts:Date.now()};
+    if(d.idx!==(mm.idx||0) && d.paso>(mm.paso||0)){ mm.idx=d.idx; mm.paso=d.paso; if(S.live.pos) S.live.pos.idx=d.idx; guardarLive(); rVivo(); rMobBar(); marcarVivo(); }
+    var st=$('miniStage'), gg=st&&st._stg;
+    if(gg&&gg.mVid&&gg.mVid.getAttribute('src')&&Math.abs((gg.mVid.currentTime||0)-d.t)>1.5) try{ gg.mVid.currentTime=d.t; }catch(e){}
+    pintarEstadoPantalla();
+  }
   else if(ev==='media_idx'){
     var m=S.live.media;
     if(m && d.cmd===m.cmd && d.paso>(m.paso||0)){ m.idx=d.idx; m.paso=d.paso; if(S.live.pos) S.live.pos.idx=d.idx; guardarLive(); rVivo(); rMobBar(); marcarVivo(); }
@@ -1244,7 +1274,7 @@ function rVivo(){
      (L.negro||L.logo||L.oculto?'<div class="flex gap-1 mt-1.5 text-[11px] font-bold">'+(L.negro?'<span class="px-2 py-0.5 rounded bg-black border border-slate-500">NEGRO</span>':'')+(L.logo?'<span class="px-2 py-0.5 rounded bg-indigo-600">LOGO</span>':'')+(L.oculto?'<span class="px-2 py-0.5 rounded bg-slate-600">TEXTO OCULTO</span>':'')+'</div>':'')+
     '</div>'+
     (mIt?'<div class="flex items-center gap-2 p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30"><i data-lucide="'+(mIt.tipo==='video'?'film':'image')+'" class="w-4 h-4 text-emerald-300 shrink-0"></i><div class="flex-1 min-w-0 text-sm truncate">'+esc(mIt.nombre||'')+'</div>'+
-      '<button onclick="mediaPausa()" class="px-3 py-1.5 rounded-lg text-sm font-semibold '+(M.pausa?'bg-emerald-600 hover:bg-emerald-500':'bg-slate-800 hover:bg-slate-700')+' flex items-center gap-1"><i data-lucide="'+(M.pausa?'play':'pause')+'" class="w-4 h-4"></i>'+(M.pausa?'Reanudar':'Pausar')+'</button></div>':'')+
+      '<span id="mPant" class="text-[11px] shrink-0"></span><button onclick="mediaPausa()" class="px-3 py-1.5 rounded-lg text-sm font-semibold '+(M.pausa?'bg-emerald-600 hover:bg-emerald-500':'bg-slate-800 hover:bg-slate-700')+' flex items-center gap-1"><i data-lucide="'+(M.pausa?'play':'pause')+'" class="w-4 h-4"></i>'+(M.pausa?'Reanudar':'Pausar')+'</button></div>':'')+
     '<div class="grid grid-cols-2 gap-2"><button onclick="avanzar(-1)" class="py-4 rounded-xl bg-slate-800 hover:bg-slate-700 font-bold flex items-center justify-center gap-1"><i data-lucide="chevron-left" class="w-6 h-6"></i>Anterior</button>'+
      '<button onclick="avanzar(1)" class="py-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 font-bold flex items-center justify-center gap-1">Siguiente<i data-lucide="chevron-right" class="w-6 h-6"></i></button></div>'+
     (L.next?'<div class="p-2.5 rounded-xl bg-slate-900 border border-slate-800"><div class="text-[11px] uppercase font-semibold text-slate-500 mb-0.5">Siguiente · '+esc(L.next.etiqueta||'')+'</div><div class="text-sm text-slate-300 ptxt">'+esc(L.next.texto)+'</div></div>':'')+
@@ -1259,9 +1289,16 @@ function rVivo(){
   '</div>';
   ri();
   renderStage($('miniStage'),L,temaPayload(L.temaId),{estatico:true});
+  pintarEstadoPantalla();
   if(foco==='msgIn'){ var mi=$('msgIn'); mi.focus(); mi.setSelectionRange(mi.value.length,mi.value.length); }
 }
 setInterval(function(){ var c=$('cuVivo'); if(c&&S.live.cuenta) c.textContent=mmss(S.live.cuenta.fin-Date.now()); },500);
+function pintarEstadoPantalla(){
+  var el=$('mPant'), m=S.live.media; if(!el||!m) return;
+  var p=S.mPos, ok=p && Date.now()-p.ts<7500 && p.idx===(m.idx||0);
+  el.innerHTML=ok?(p.ok?'<span class="text-green-400">● En pantalla</span>':'<span class="text-amber-400">● Cargando en pantalla…</span>'):'<span class="text-slate-500">● Sin confirmar</span>';
+}
+setInterval(pintarEstadoPantalla,3000);
 function rMobBar(){
   var el=$('mobBar'); if(!el) return; var L=S.live;
   var bt=function(c,ic,on,col){ return '<button onclick="capa(\''+c+'\')" class="p-2.5 rounded-xl border '+(on?col:'border-slate-700 bg-slate-800')+'"><i data-lucide="'+ic+'" class="w-5 h-5"></i></button>'; };
