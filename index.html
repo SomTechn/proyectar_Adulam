@@ -1382,7 +1382,7 @@ function modalVersiones(){
       '<button onclick="borrarVersion(\''+v.id+'\')" title="Eliminar" class="p-1.5 rounded hover:bg-slate-800 text-slate-500 hover:text-red-400"><i data-lucide="trash-2" class="w-4 h-4"></i></button>':'')+'</div>';
   };
   modal('mVer','Versiones de la Biblia '+infoI('Importa solo versiones que la iglesia tenga permiso de usar. Se guardan en privado: solo las ven los usuarios de Proyección.'),
-    '<label class="'+BTN+' w-full bg-indigo-600 hover:bg-indigo-500 cursor-pointer flex items-center justify-center gap-2 mb-1"><i data-lucide="upload" class="w-4 h-4"></i>Importar versión<input type="file" id="verF" multiple accept=".xml,.xmm,.json,.zip" class="hidden"></label>'+
+    '<label class="'+BTN+' w-full bg-indigo-600 hover:bg-indigo-500 cursor-pointer flex items-center justify-center gap-2 mb-1"><i data-lucide="upload" class="w-4 h-4"></i>Importar versión<input type="file" id="verF" multiple class="hidden"></label>'+
     '<div class="text-center text-xs text-slate-500 mb-3">XML de Holyrics, OpenSong o un .zip '+infoI('Puedes elegir varios archivos a la vez. La estrella marca la versión que se abre por defecto.')+'</div>'+
     '<div id="verProg" class="hidden mb-3 p-3 rounded-xl bg-slate-950 border border-slate-800 text-sm space-y-1"></div>'+
     '<div class="space-y-2">'+fila(VER_BASE,false)+S.biblias.map(function(v){ return fila(v,true); }).join('')+'</div>');
@@ -1390,7 +1390,7 @@ function modalVersiones(){
     var files=this.files; if(!files||!files.length) return;
     var prog=$('verProg'); prog.classList.remove('hidden'); prog.innerHTML='Leyendo archivos…';
     var lista; try{ lista=await leerArchivosBiblia(files); }catch(e){ prog.innerHTML='<span class="text-red-400">'+esc(e.message)+'</span>'; return; }
-    if(!lista.length){ prog.innerHTML='<span class="text-red-400">No encontré archivos de Biblia (.xml, .xmm o .json).</span>'; return; }
+    if(!lista.length){ prog.innerHTML='<span class="text-red-400">Ese archivo no es una Biblia. Elige el .zip o un .xml / .xmm.</span>'; return; }
     var lineas=lista.map(function(x){ return '<div data-n="'+esc(x.nombre)+'" class="flex gap-2"><span class="w-5">·</span><span class="truncate">'+esc(nombreDeArchivo(x.nombre).nombre)+'</span></div>'; });
     prog.innerHTML=lineas.join('');
     var filas=prog.children, ok=0;
