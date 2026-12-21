@@ -257,11 +257,15 @@ function renderMedia(g, est, cuenta, opts){
     var nuevo=vid.getAttribute('src')!==it.url;
     if(nuevo) vid.setAttribute('src',it.url);
     vid.style.objectFit=fit; vid.style.display='block';
-    vid.muted=!(opts.audio && m.sonido!==false);
+    // sonido solo si la pantalla ya fue tocada: activar el sonido sin un toque hace que el navegador pause el video
+    var activa=!navigator.userActivation || navigator.userActivation.hasBeenActive;
+    var conSonido=!!(opts.audio && m.sonido!==false && activa);
+    if(vid.muted===conSonido) vid.muted=!conSonido;
+    // avance manual: cada video se repite solo hasta que el operador pase al siguiente
+    vid.loop=!!(m.auto===false || (m.bucle && m.lista.length===1));
     vid.onended=function(){ if(opts.onFin) opts.onFin(); };
     if(!nuevo && g.mKey!==clave && g.mKey!==null){ try{ vid.currentTime=0; }catch(e){} }
-    if(opts.estatico){ try{ vid.pause(); }catch(e){} if(vid.readyState>0 && vid.currentTime<0.4) try{ vid.currentTime=0.5; }catch(e){} }
-    else if(m.pausa){ try{ vid.pause(); }catch(e){} }
+    if(m.pausa){ try{ vid.pause(); }catch(e){} }
     else {
       var pr=vid.play();
       if(pr&&pr.catch) pr.catch(function(){ if(!vid.muted){ vid.muted=true; vid.play().catch(function(){}); if(opts.onSinSonido) opts.onSinSonido(); } });
@@ -499,7 +503,7 @@ function vistaPantalla(p){
   var scr=$('scr'), est={}, tema={}, tocada=false;
   try{ est=JSON.parse(localStorage.getItem('proy_ult_estado')||'{}'); tema=JSON.parse(localStorage.getItem('proy_ult_tema')||'{}'); }catch(e){}
   // reproductor de listas: cada pantalla avanza sola y avisa a las demás
-  var MP={cmd:null, idx:0, paso:0, t:null};
+  var MP={cmd:null, idx:0, paso:0, t:null, pausa:false};
   function estLocal(){ if(!est.media) return est; var e=Object.assign({},est); e.media=Object.assign({},est.media,{idx:MP.idx,paso:MP.paso}); return e; }
   function pintar(){ renderStage(scr, estLocal(), tema, {audio:true, onFin:finVideo, onSinSonido:sinSonido}); }
   function sinSonido(){ if(tocada) return; var h=$('hint'); if(h){ h.textContent='Toca la pantalla para activar el sonido del video'; h.style.opacity=1; } }
@@ -517,7 +521,8 @@ function vistaPantalla(p){
   function aplicarMedia(){
     var m=est.media;
     if(!m){ MP.cmd=null; clearTimeout(MP.t); return; }
-    if(m.cmd!==MP.cmd){ MP.cmd=m.cmd; MP.idx=m.idx||0; MP.paso=m.paso||0; programar(); }
+    if(m.cmd!==MP.cmd){ MP.cmd=m.cmd; MP.idx=m.idx||0; MP.paso=m.paso||0; MP.pausa=!!m.pausa; programar(); }
+    else if(MP.pausa!==!!m.pausa){ MP.pausa=!!m.pausa; programar(); }
   }
   aplicarMedia(); pintar();
   window.addEventListener('resize',debounce(pintar,120));
@@ -1190,7 +1195,7 @@ function irMedia(d,i,pausa){
 }
 function mediaPausa(){
   var m=S.live.media; if(!m) return;
-  m.pausa=!m.pausa; m.cmd=CID+'-'+(++MEDIA_SEQ)+'-'+Date.now(); m.paso=0;
+  m.pausa=!m.pausa;
   emitir();
 }
 function siguienteItemPrimera(d){
